@@ -1,0 +1,36 @@
+# --- Secrets & Environment Variables ---
+.env
+*.env.local
+.env.*
+
+# --- Nix & Direnv Artifacts ---
+.direnv/
+result
+result-*
+
+# --- Aider Chat Logs & History ---
+.aider*
+.aider.chat.history.md
+.aider.input.history.txt
+.aider.tags.cache.v3/
+
+# --- Python Bytecode & Linters ---
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+
+# --- Local Datasets & Models (Prevent Large File Git Bloat) ---
+data/
+models/
+checkpoints/
+*.csv
+*.parquet
+*.sqlite3
+
+# --- OS Metadata ---
+.DS_Store
+Thumbs.db
