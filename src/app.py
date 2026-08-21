@@ -41,6 +41,8 @@ st.markdown(
 
 def format_number(val: float) -> str:
     """Format large numbers for metrics display."""
+    if pd.isna(val) or val is None:
+        return "N/A"
     if val >= 1_000_000_000:
         return f"{val / 1_000_000_000:.2f} B"
     if val >= 1_000_000:
@@ -55,10 +57,28 @@ def get_india_data(df: pd.DataFrame) -> pd.DataFrame:
     return df[df["location"] == "India"].copy()
 
 
-@st.cache_data
-def get_country_filtered_data(df: pd.DataFrame, min_date: datetime.date, max_date: datetime.date) -> pd.DataFrame:
-    mask = (df["date"].dt.date >= min_date) & (df["date"].dt.date <= max_date)
-    return df[mask]
+def get_country_summary(country_df: pd.DataFrame) -> pd.DataFrame:
+    """Computes accurate max cumulative numbers and latest stats per country."""
+    summary = (
+        country_df.groupby("location", as_index=False)
+        .agg(
+            {
+                "continent": "last",
+                "iso_code": "last",
+                "population": "max",
+                "total_cases": "max",
+                "total_deaths": "max",
+                "total_vaccinations": "max",
+                "people_vaccinated": "max",
+                "people_fully_vaccinated": "max",
+                "total_cases_per_million": "max",
+                "total_deaths_per_million": "max",
+                "people_vaccinated_per_hundred": "max",
+                "gdp_per_capita": "last",
+            }
+        )
+    )
+    return summary
 
 
 def main():
@@ -91,13 +111,16 @@ def main():
     else:
         start_date, end_date = min_avail_date, max_avail_date
 
+    # Smoothing Toggle
+    apply_rolling_avg = st.sidebar.checkbox("Apply 7-day Rolling Average to Daily Curves", value=True)
+
     st.sidebar.markdown("---")
     st.sidebar.markdown("### 📊 About the Data")
     st.sidebar.info(
         "This dashboard provides comprehensive trends on confirmed cases, fatalities, "
-        "and vaccination rollouts at both regional (India) and global scales."
+        "lockdown strictness, positivity rates, and vaccination rollouts at regional and global scales."
     )
-    st.sidebar.write(f"**Latest Data Record:** {max_avail_date.strftime('%b %d, %Y')}")
+    st.sidebar.write(f"**Latest Record:** {max_avail_date.strftime('%b %d, %Y')}")
 
     # Tabs
     tab_india, tab_global = st.tabs(
@@ -111,17 +134,16 @@ def main():
         india_all = get_india_data(df)
         india_filtered = india_all[
             (india_all["date"].dt.date >= start_date) & (india_all["date"].dt.date <= end_date)
-        ]
+        ].copy()
 
         if india_all.empty:
             st.warning("No data available for India.")
         else:
-            # Latest available snapshot for India metrics
-            latest_india = india_all.iloc[-1]
-            tot_cases = latest_india.get("total_cases", 0)
-            tot_deaths = latest_india.get("total_deaths", 0)
-            tot_vaccinations = latest_india.get("total_vaccinations", 0)
-            cfr = (tot_deaths / tot_cases * 100) if tot_cases > 0 else 0.0
+            # Metrics from peak cumulative values
+            tot_cases = india_all["total_cases"].max(skipna=True)
+            tot_deaths = india_all["total_deaths"].max(skipna=True)
+            tot_vaccinations = india_all["total_vaccinations"].max(skipna=True)
+            cfr = (tot_deaths / tot_cases * 100) if (tot_cases and tot_cases > 0) else 0.0
 
             # KPI Metric Cards
             col1, col2, col3, col4 = st.columns(4)
@@ -136,30 +158,33 @@ def main():
 
             st.markdown("---")
 
-            # Chart 1: Daily Cases vs. Daily Deaths (Dual Axis)
-            st.subheader("📈 Daily Cases vs. Daily Deaths Over Time")
-
             if not india_filtered.empty:
+                # Chart 1: Daily Cases vs. Daily Deaths (Dual Axis)
+                st.subheader("📈 Daily Cases vs. Daily Deaths Over Time")
+
+                case_col = "new_cases_smoothed" if apply_rolling_avg else "new_cases"
+                death_col = "new_deaths_smoothed" if apply_rolling_avg else "new_deaths"
+                case_label = "Daily Cases (7-day avg)" if apply_rolling_avg else "Daily Cases (Raw)"
+                death_label = "Daily Deaths (7-day avg)" if apply_rolling_avg else "Daily Deaths (Raw)"
+
                 fig_cases_deaths = make_subplots(specs=[[{"secondary_y": True}]])
 
-                # Daily cases trace
                 fig_cases_deaths.add_trace(
                     go.Scatter(
                         x=india_filtered["date"],
-                        y=india_filtered["new_cases_smoothed"].replace(0, np.nan),
-                        name="Daily Cases (7-day avg)",
+                        y=india_filtered[case_col].replace(0, np.nan),
+                        name=case_label,
                         line=dict(color="#1f77b4", width=2),
                         mode="lines",
                     ),
                     secondary_y=False,
                 )
 
-                # Daily deaths trace
                 fig_cases_deaths.add_trace(
                     go.Scatter(
                         x=india_filtered["date"],
-                        y=india_filtered["new_deaths_smoothed"].replace(0, np.nan),
-                        name="Daily Deaths (7-day avg)",
+                        y=india_filtered[death_col].replace(0, np.nan),
+                        name=death_label,
                         line=dict(color="#d62728", width=2),
                         mode="lines",
                     ),
@@ -167,19 +192,82 @@ def main():
                 )
 
                 fig_cases_deaths.update_layout(
-                    title="Daily New Cases vs. New Deaths in India",
+                    title=f"India: {case_label} vs. {death_label}",
                     xaxis_title="Date",
                     hovermode="x unified",
                     legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
                     margin=dict(l=20, r=20, t=50, b=20),
                 )
-                fig_cases_deaths.update_yaxes(title_text="Daily Confirmed Cases", secondary_y=False)
-                fig_cases_deaths.update_yaxes(title_text="Daily Confirmed Deaths", secondary_y=True)
+                fig_cases_deaths.update_yaxes(title_text="Daily Cases", secondary_y=False)
+                fig_cases_deaths.update_yaxes(title_text="Daily Deaths", secondary_y=True)
 
-                st.plotly_chart(fig_cases_deaths, use_container_width=True)
+                st.plotly_chart(fig_cases_deaths, width="stretch")
 
-                # Chart 2: Vaccination Progress Curve
-                st.subheader("💉 Vaccination Progress Curve")
+                col_chart1, col_chart2 = st.columns(2)
+
+                # Chart 2: Test Positivity Rate (%)
+                with col_chart1:
+                    st.subheader("🧪 Test Positivity Rate (%) Over Time")
+                    pos_df = india_filtered.dropna(subset=["positive_rate"]).copy()
+                    if not pos_df.empty:
+                        pos_df["pos_pct"] = pos_df["positive_rate"] * 100
+                        if apply_rolling_avg:
+                            pos_df["pos_display"] = pos_df["pos_pct"].rolling(7, min_periods=1).mean()
+                            pos_legend = "Positivity Rate % (7-day avg)"
+                        else:
+                            pos_display_col = "pos_pct"
+                            pos_df["pos_display"] = pos_df[pos_display_col]
+                            pos_legend = "Positivity Rate %"
+
+                        fig_pos = px.line(
+                            pos_df,
+                            x="date",
+                            y="pos_display",
+                            title="India: COVID-19 Test Positivity Rate",
+                            labels={"pos_display": "Positivity Rate (%)", "date": "Date"},
+                            color_discrete_sequence=["#ff7f0e"],
+                        )
+                        # WHO 5% threshold indicator line
+                        fig_pos.add_hline(
+                            y=5.0,
+                            line_dash="dash",
+                            line_color="green",
+                            annotation_text="WHO 5% Benchmark",
+                            annotation_position="top left",
+                        )
+                        fig_pos.update_layout(
+                            hovermode="x unified",
+                            margin=dict(l=20, r=20, t=50, b=20),
+                            yaxis_ticksuffix="%",
+                        )
+                        st.plotly_chart(fig_pos, width="stretch")
+                    else:
+                        st.info("No test positivity rate data recorded for the selected date range.")
+
+                # Chart 3: Lockdown Stringency Index
+                with col_chart2:
+                    st.subheader("🛡️ Government Stringency Index")
+                    stringency_df = india_filtered.dropna(subset=["stringency_index"]).copy()
+                    if not stringency_df.empty:
+                        fig_stringency = px.area(
+                            stringency_df,
+                            x="date",
+                            y="stringency_index",
+                            title="India: Government Response Stringency Index (0-100)",
+                            labels={"stringency_index": "Stringency Score", "date": "Date"},
+                            color_discrete_sequence=["#2ca02c"],
+                        )
+                        fig_stringency.update_layout(
+                            hovermode="x unified",
+                            yaxis_range=[0, 105],
+                            margin=dict(l=20, r=20, t=50, b=20),
+                        )
+                        st.plotly_chart(fig_stringency, width="stretch")
+                    else:
+                        st.info("No stringency index data recorded for the selected date range.")
+
+                # Chart 4: Cumulative Vaccination Progress
+                st.subheader("💉 Vaccination Rollout Progress")
                 vax_data = india_filtered[
                     (india_filtered["total_vaccinations"] > 0)
                     | (india_filtered["people_vaccinated"] > 0)
@@ -223,7 +311,7 @@ def main():
                         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
                         margin=dict(l=20, r=20, t=50, b=20),
                     )
-                    st.plotly_chart(fig_vax, use_container_width=True)
+                    st.plotly_chart(fig_vax, width="stretch")
                 else:
                     st.info("No vaccination data available for the selected timeframe.")
             else:
@@ -233,33 +321,40 @@ def main():
     # TAB 2: Global Overview
     # -------------------------------------------------------------------------
     with tab_global:
-        st.subheader("🏆 Top 10 Most Affected Nations")
-
         # Exclude aggregate records (OWID aggregates start with 'OWID_')
         country_df = df[~df["iso_code"].str.startswith("OWID_", na=False)].copy()
+        country_summary = get_country_summary(country_df)
 
-        # Get the latest record for each individual country
-        latest_countries = (
-            country_df.groupby("location", as_index=False)
-            .last()
-            .sort_values(by="total_cases", ascending=False)
-        )
+        st.subheader("🏆 Top 10 Most Affected Nations")
 
-        metric_choice = st.radio(
-            "Ranking Metric:",
-            ["Total Confirmed Cases", "Total Deaths", "Total Vaccinations"],
-            horizontal=True,
-        )
+        col_metric_type, col_metric_name = st.columns(2)
+        with col_metric_type:
+            view_mode = st.radio(
+                "Data Representation:",
+                ["Total Numbers", "Per Million / Per Capita"],
+                horizontal=True,
+            )
 
-        column_map = {
-            "Total Confirmed Cases": "total_cases",
-            "Total Deaths": "total_deaths",
-            "Total Vaccinations": "total_vaccinations",
-        }
-        selected_col = column_map[metric_choice]
+        with col_metric_name:
+            if view_mode == "Total Numbers":
+                metric_options = {
+                    "Total Confirmed Cases": "total_cases",
+                    "Total Deaths": "total_deaths",
+                    "Total Vaccinations": "total_vaccinations",
+                }
+            else:
+                metric_options = {
+                    "Cases Per Million": "total_cases_per_million",
+                    "Deaths Per Million": "total_deaths_per_million",
+                    "Vaccination Rate (% with at least 1 dose)": "people_vaccinated_per_hundred",
+                }
+
+            selected_label = st.selectbox("Ranking Metric:", list(metric_options.keys()))
+            selected_col = metric_options[selected_label]
 
         top_10 = (
-            latest_countries.sort_values(by=selected_col, ascending=False)
+            country_summary.dropna(subset=[selected_col])
+            .sort_values(by=selected_col, ascending=False)
             .head(10)
             .sort_values(by=selected_col, ascending=True)
         )
@@ -271,56 +366,99 @@ def main():
             orientation="h",
             text=selected_col,
             color=selected_col,
-            color_continuous_scale="Reds" if "Deaths" in metric_choice else "Blues",
-            title=f"Top 10 Countries by {metric_choice}",
-            labels={selected_col: metric_choice, "location": "Country"},
+            color_continuous_scale="Reds" if "Death" in selected_label else "Blues",
+            title=f"Top 10 Countries by {selected_label}",
+            labels={selected_col: selected_label, "location": "Country"},
         )
-        fig_top10.update_traces(texttemplate="%{text:.3s}", textposition="outside")
+        if view_mode == "Total Numbers":
+            fig_top10.update_traces(texttemplate="%{text:.3s}", textposition="outside")
+        else:
+            fig_top10.update_traces(texttemplate="%{text:,.1f}", textposition="outside")
+
         fig_top10.update_layout(
             height=450,
             margin=dict(l=20, r=20, t=50, b=20),
             coloraxis_showscale=False,
         )
-        st.plotly_chart(fig_top10, use_container_width=True)
+        st.plotly_chart(fig_top10, width="stretch")
+
+        st.markdown("---")
+
+        # Advanced Global Scatter Comparison
+        st.subheader("🌐 Global Socio-Economic Analysis: GDP per Capita vs. Vaccination Rate")
+
+        scatter_df = country_summary.dropna(
+            subset=["gdp_per_capita", "people_vaccinated_per_hundred", "continent"]
+        ).copy()
+        scatter_df = scatter_df[scatter_df["gdp_per_capita"] > 0]
+        scatter_df["pop_size"] = scatter_df["population"].fillna(1_000_000).clip(lower=1_000_000)
+
+        fig_scatter = px.scatter(
+            scatter_df,
+            x="gdp_per_capita",
+            y="people_vaccinated_per_hundred",
+            size="pop_size",
+            color="continent",
+            hover_name="location",
+            log_x=True,
+            size_max=45,
+            labels={
+                "gdp_per_capita": "GDP per Capita (USD, Log Scale)",
+                "people_vaccinated_per_hundred": "Vaccination Rate (% at least 1 dose)",
+                "continent": "Continent",
+                "pop_size": "Population",
+            },
+            title="Correlation: GDP per Capita vs. Population Vaccination Rate",
+        )
+        fig_scatter.update_layout(
+            hovermode="closest",
+            margin=dict(l=20, r=20, t=50, b=20),
+            yaxis_ticksuffix="%",
+        )
+        st.plotly_chart(fig_scatter, width="stretch")
 
         st.markdown("---")
 
         # Country Comparison Section
         st.subheader("🔍 Country vs. Global Comparison")
 
-        all_countries = sorted(country_df["location"].unique())
+        all_countries = sorted(country_summary["location"].unique())
         selected_country = st.selectbox(
             "Select Country to Compare Against Global Aggregates:",
             options=all_countries,
             index=all_countries.index("India") if "India" in all_countries else 0,
         )
 
-        world_latest = df[df["location"] == "World"].iloc[-1] if not df[df["location"] == "World"].empty else None
-        country_latest = latest_countries[latest_countries["location"] == selected_country]
+        world_data = df[df["location"] == "World"]
+        world_cases = world_data["total_cases"].max(skipna=True) if not world_data.empty else 0
+        world_deaths = world_data["total_deaths"].max(skipna=True) if not world_data.empty else 0
+        world_vax = world_data["total_vaccinations"].max(skipna=True) if not world_data.empty else 0
 
-        if not country_latest.empty and world_latest is not None:
-            c_data = country_latest.iloc[0]
+        country_match = country_summary[country_summary["location"] == selected_country]
+
+        if not country_match.empty and not world_data.empty:
+            c_data = country_match.iloc[0]
 
             col_g1, col_g2, col_g3 = st.columns(3)
             with col_g1:
                 st.markdown(f"**{selected_country} - Cases**")
-                st.metric("Total Cases", format_number(c_data["total_cases"]))
-                world_cases = world_latest.get("total_cases", 0)
-                pct_cases = (c_data["total_cases"] / world_cases * 100) if world_cases > 0 else 0
+                c_cases = c_data["total_cases"]
+                st.metric("Total Cases", format_number(c_cases))
+                pct_cases = (c_cases / world_cases * 100) if (world_cases and world_cases > 0) else 0
                 st.caption(f"{pct_cases:.2f}% of global cases")
 
             with col_g2:
                 st.markdown(f"**{selected_country} - Deaths**")
-                st.metric("Total Deaths", format_number(c_data["total_deaths"]))
-                world_deaths = world_latest.get("total_deaths", 0)
-                pct_deaths = (c_data["total_deaths"] / world_deaths * 100) if world_deaths > 0 else 0
+                c_deaths = c_data["total_deaths"]
+                st.metric("Total Deaths", format_number(c_deaths))
+                pct_deaths = (c_deaths / world_deaths * 100) if (world_deaths and world_deaths > 0) else 0
                 st.caption(f"{pct_deaths:.2f}% of global deaths")
 
             with col_g3:
                 st.markdown(f"**{selected_country} - Vaccinations**")
-                st.metric("Total Doses", format_number(c_data["total_vaccinations"]))
-                world_vax = world_latest.get("total_vaccinations", 0)
-                pct_vax = (c_data["total_vaccinations"] / world_vax * 100) if world_vax > 0 else 0
+                c_vax = c_data["total_vaccinations"]
+                st.metric("Total Doses", format_number(c_vax))
+                pct_vax = (c_vax / world_vax * 100) if (world_vax and world_vax > 0) else 0
                 st.caption(f"{pct_vax:.2f}% of global vaccinations")
 
             # Comparative time-series
@@ -361,7 +499,7 @@ def main():
                 legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
                 margin=dict(l=20, r=20, t=50, b=20),
             )
-            st.plotly_chart(fig_comp, use_container_width=True)
+            st.plotly_chart(fig_comp, width="stretch")
 
 
 if __name__ == "__main__":

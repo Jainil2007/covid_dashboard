@@ -21,7 +21,13 @@ COLUMNS_TO_USE = [
     "people_vaccinated",
     "people_fully_vaccinated",
     "total_boosters",
+    "people_vaccinated_per_hundred",
+    "people_fully_vaccinated_per_hundred",
+    "total_vaccinations_per_hundred",
     "population",
+    "positive_rate",
+    "stringency_index",
+    "gdp_per_capita",
 ]
 
 
@@ -39,22 +45,5 @@ def load_data() -> pd.DataFrame:
 
     # Sort chronologically for time-series operations
     df = df.sort_values(by=["location", "date"]).reset_index(drop=True)
-
-    # Fill NaNs for key metrics with 0 for cumulative metrics or preserve where appropriate
-    numeric_cols = [
-        "total_cases",
-        "new_cases",
-        "new_cases_smoothed",
-        "total_deaths",
-        "new_deaths",
-        "new_deaths_smoothed",
-        "total_vaccinations",
-        "people_vaccinated",
-        "people_fully_vaccinated",
-        "total_boosters",
-    ]
-    for col in numeric_cols:
-        if col in df.columns:
-            df[col] = df[col].fillna(0)
 
     return df
