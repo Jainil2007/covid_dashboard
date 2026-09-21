@@ -58,9 +58,9 @@
               # Check which keys are currently populated in .env
               [ -n "$GEMINI_API_KEY" ]     && echo " [✓] Google Gemini key active"
               [ -n "$MOONSHOT_API_KEY" ]   && echo " [✓] Moonshot / Kimi key active"
-              [ -n "$ZHIPUAI_API_KEY" ]    && echo " [✓] Zhipu AI (GLM-4) key active"
+              [ -n "$ZAI_API_KEY" ]    && echo " [✓] Z AI (GLM-4) key active"
               [ -n "$OPENROUTER_API_KEY" ] && echo " [✓] OpenRouter key active"
-              [ -n "$GROQ_API_KEY" ]       && echo " [✓] Groq key active"
+              [ -n "$XAI_API_KEY" ]       && echo " [✓] Grok key active"
               [ -n "$ANTHROPIC_API_KEY" ]  && echo " [✓] Anthropic key active"
               [ -n "$OPENAI_API_KEY" ]     && echo " [✓] OpenAI key active"
               
